@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f4d3a">
+<title>Vores app</title>
+<link rel="manifest" href="manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f4f7f4;--card:#fff;--ink:#16241d;--soft:#64756c;--green:#1f4d3a;--mark:#f2b92f;--line:#d9e2dc}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111a16;--card:#1a2620;--ink:#e8efe9;--soft:#93a69b;--line:#2e3f36}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px 'Bricolage Grotesque',system-ui,sans-serif;padding-bottom:90px}
+header{background:var(--green);color:#fff;padding:calc(env(safe-area-inset-top) + 18px) 16px 16px}
+h1{margin:0;font-size:30px}
+#status{font-size:14px;opacity:.8}
+main{max-width:520px;margin:auto;padding:16px}
+input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:11px}
+button{cursor:pointer}
+button.go{background:var(--mark);border-color:var(--mark);color:#241a00;font-weight:700}
+form{display:flex;gap:8px}
+form input[name=t]{flex:1;min-width:0}
+ul{list-style:none;padding:0;margin:14px 0}
+li{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid var(--line)}
+li label{flex:1;display:flex;gap:12px;align-items:center}
+li span{flex:1;overflow-wrap:anywhere}
+input[type=checkbox]{width:26px;height:26px;accent-color:var(--green)}
+.done span{text-decoration:line-through;color:var(--soft)}
+.x{border:0;background:none;color:var(--soft)}
+.row{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+#grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+#grid b{font-size:13px;color:var(--soft)}
+#grid button{padding:10px 0;position:relative}
+#grid button.sel{background:var(--green);color:#fff}
+#grid button.today{border:2px solid var(--mark)}
+#grid button.has::after{content:"";position:absolute;bottom:4px;left:calc(50% - 3px);width:6px;height:6px;border-radius:6px;background:var(--mark)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+nav button{flex:1;border:0}
+nav button[aria-selected=true]{background:var(--green);color:#fff}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:28px;font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1 id="title">Indkøb</h1><div id="status">Starter…</div></header>
+<main>
+<button id="login" class="go" hidden>Log ind med Google</button>
+<div id="app" hidden>
+<section id="shop">
+  <form id="addItem"><input name="t" placeholder="Hvad mangler I?" autocomplete="off" required><button class="go">Tilføj</button></form>
+  <ul id="items"></ul>
+  <button id="clear">Ryd afkrydsede</button>
+</section>
+<section id="cal" hidden>
+  <div class="row"><button id="prev" aria-label="Forrige måned">‹</button><strong id="month"></strong><button id="next" aria-label="Næste måned">›</button></div>
+  <div id="grid"></div>
+  <h2 id="dayName"></h2>
+  <ul id="events"></ul>
+  <form id="addEvent"><input type="time" name="k" aria-label="Tidspunkt"><input name="t" placeholder="Ny aftale" required><button class="go">Gem</button></form>
+</section>
+<div class="tools"><button id="backup">Hent backup</button><button id="restore">Gendan backup</button><button id="logout" hidden>Log ud</button><input type="file" id="file" accept=".json" hidden></div>
+</div>
+</main>
+<nav><button data-v="shop" aria-selected="true">Indkøb</button><button data-v="cal" aria-selected="false">Kalender</button></nav>
+<script type="module">
+import {firebaseConfig} from './config.js';
+const $=s=>document.querySelector(s);
+const data={varer:[],aftaler:[]};
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+let sel=iso(new Date()), view=new Date(), me='', put, del;
+
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+function row(content,col,x){return el('li',{className:x.done?'done':''},content,
+  el('button',{className:'x',textContent:'✕',ariaLabel:'Slet '+x.t,onclick:()=>del(col,x.id)}))}
+
+function render(){
+  const items=[...data.varer].sort((a,b)=>a.done-b.done||a.at-b.at);
+  $('#items').replaceChildren(...(items.length?items.map(x=>row(el('label',{},
+    el('input',{type:'checkbox',checked:x.done,onchange:()=>put('varer',{...x,done:!x.done})}),
+    el('span',{textContent:x.t})),'varer',x)):[el('li',{textContent:'Listen er tom. Skriv den første vare ovenfor.'})]));
+  const y=view.getFullYear(),m=view.getMonth();
+  $('#month').textContent=view.toLocaleDateString('da-DK',{month:'long',year:'numeric'});
+  const cells=['ma','ti','on','to','fr','lø','sø'].map(d=>el('b',{textContent:d}));
+  for(let i=(new Date(y,m,1).getDay()+6)%7;i--;)cells.push(el('i'));
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+    const k=iso(new Date(y,m,d));
+    cells.push(el('button',{textContent:d,className:[k===sel&&'sel',k===iso(new Date())&&'today',data.aftaler.some(a=>a.day===k)&&'has'].filter(Boolean).join(' '),onclick:()=>{sel=k;render()}}));
+  }
+  $('#grid').replaceChildren(...cells);
+  $('#dayName').textContent=new Date(sel+'T12:00').toLocaleDateString('da-DK',{weekday:'long',day:'numeric',month:'long'});
+  const ev=data.aftaler.filter(a=>a.day===sel).sort((a,b)=>a.k.localeCompare(b.k));
+  $('#events').replaceChildren(...(ev.length?ev.map(a=>row(el('span',{textContent:[a.k,a.t,a.by&&`(${a.by})`].filter(Boolean).join(' ')}),'aftaler',a)):[el('li',{textContent:'Ingen aftaler denne dag.'})]));
+}
+
+const add=(col,o)=>put(col,{id:crypto.randomUUID(),at:Date.now(),by:me,...o});
+$('#addItem').onsubmit=e=>{e.preventDefault();const t=e.target.t.value.trim();if(t)add('varer',{t,done:false});e.target.reset()};
+$('#addEvent').onsubmit=e=>{e.preventDefault();const f=e.target,t=f.t.value.trim();if(t)add('aftaler',{t,k:f.k.value,day:sel});f.reset()};
+$('#clear').onclick=()=>data.varer.filter(x=>x.done).forEach(x=>del('varer',x.id));
+const move=n=>{view=new Date(view.getFullYear(),view.getMonth()+n,1);render()};
+$('#prev').onclick=()=>move(-1);$('#next').onclick=()=>move(1);
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(o=>o.setAttribute('aria-selected',o===b));
+  $('#shop').hidden=b.dataset.v!=='shop';$('#cal').hidden=b.dataset.v!=='cal';$('#title').textContent=b.textContent;
+});
+$('#backup').onclick=()=>{const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),download:`backup-${iso(new Date())}.json`});a.click()};
+$('#restore').onclick=()=>$('#file').click();
+$('#file').onchange=async e=>{try{const b=JSON.parse(await e.target.files[0].text());for(const c in data)(b[c]||[]).forEach(x=>put(c,x))}catch{alert('Filen kunne ikke læses. Vælg en backup-fil fra appen.')}e.target.value=''};
+
+const status=t=>$('#status').textContent=t;
+async function start(){
+  if(!firebaseConfig){
+    const save=()=>{localStorage.setItem('vores',JSON.stringify(data));render()};
+    Object.assign(data,JSON.parse(localStorage.getItem('vores')||'{}'));
+    put=(c,x)=>{data[c]=[...data[c].filter(o=>o.id!==x.id),x];save()};
+    del=(c,id)=>{data[c]=data[c].filter(o=>o.id!==id);save()};
+    $('#app').hidden=false;status('Kun på denne telefon. Synkronisering er ikke sat op.');render();return;
+  }
+  const v='https://www.gstatic.com/firebasejs/11.0.2/firebase-';
+  const [A,U,F]=await Promise.all(['app','auth','firestore'].map(n=>import(v+n+'.js')));
+  const app=A.initializeApp(firebaseConfig),auth=U.getAuth(app);
+  const db=F.initializeFirestore(app,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
+  const fail=e=>status(e.code==='permission-denied'?'Ingen adgang. Tjek mailadresserne i Firebase-reglerne.':'Fejl: '+e.code);
+  put=(c,x)=>F.setDoc(F.doc(db,c,x.id),x).catch(fail);
+  del=(c,id)=>F.deleteDoc(F.doc(db,c,id)).catch(fail);
+  $('#login').onclick=()=>U.signInWithPopup(auth,new U.GoogleAuthProvider()).catch(fail);
+  $('#logout').onclick=()=>U.signOut(auth);
+  let stops=[];
+  U.onAuthStateChanged(auth,user=>{
+    stops.forEach(s=>s());stops=[];
+    $('#login').hidden=!!user;$('#app').hidden=!user;$('#logout').hidden=!user;
+    if(!user){status('Log ind for at se jeres liste');return}
+    me=(user.displayName||'').split(' ')[0];status('Delt og synkroniseret');
+    for(const c in data)stops.push(F.onSnapshot(F.collection(db,c),s=>{data[c]=s.docs.map(d=>d.data());render()},fail));
+  });
+}
+start().catch(()=>status('Kunne ikke starte. Tjek nettet og config.js.'));
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
